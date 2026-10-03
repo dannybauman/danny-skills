@@ -9,15 +9,16 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const VIDEO = JSON.parse(readFileSync('video.json', 'utf8'));      // run from the project root
+const VIDEO = existsSync('video.json') ? JSON.parse(readFileSync('video.json', 'utf8')) : { name: 'island-animation', width: 1920, height: 1080 };
 const { values: o } = parseArgs({ options: {
   html: { type: 'string', default: `output/${VIDEO.name}.html` },
   audio: { type: 'string' }, 'no-audio': { type: 'boolean' },
   out: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' },
   fps: { type: 'string' }, scale: { type: 'string', default: '1' },
   still: { type: 'string' }, sheet: { type: 'string' }, thumb: { type: 'string', default: '480' },
-  workers: { type: 'string', default: String(Math.max(1, Math.min(4, cpus().length - 2))) },   // each worker is a browser: fewer on a busy machine
+  workers: { type: 'string', default: String(Math.max(1, Math.min(6, cpus().length - 2))) },
   crf: { type: 'string', default: '15' }, preset: { type: 'string', default: 'slow' },
+  mobile: { type: 'boolean', default: true },
 } });
 const abs = (p) => resolve(process.cwd(), p);
 const htmlPath = abs(o.html);
@@ -27,7 +28,7 @@ const log = (...a) => console.log(...a);
 
 async function openPage() {
   const browser = await chromium.launch({ args: ['--force-color-profile=srgb', '--hide-scrollbars'] });
-  const page = await browser.newPage({ viewport: { width: VIDEO.width, height: VIDEO.height }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => { throw new Error('page error: ' + e.message); });
   page.on('console', (m) => m.type() === 'error' && console.error('[page]', m.text()));
   await page.goto(url);
@@ -82,14 +83,33 @@ async function main() {
   const total = Math.round((to - from) * fps), startFrame = Math.round(from * fps);
   if (!(total > 0) || to > pageDur + 1e-9) throw new Error(`bad range ${from}..${to} (page duration ${pageDur})`);
   const scale = Number(o.scale);
-  const out = abs(o.out ?? `output/${VIDEO.name}.mp4`);
+  const out = abs(o.out ?? 'output/island-animation.mp4');
 
   // purity check: the same t must give the same pixels after drawing something else
   const probeT = (startFrame + Math.floor(total / 2)) / fps;
   const a = await grab(first.page, probeT); await grab(first.page, from);
   if (!a.equals(await grab(first.page, probeT))) console.warn('WARNING: __renderAt is NOT a pure function of t (frame differs on redraw)');
   const [W, H] = await first.page.evaluate(() => [stage.width, stage.height]);
-  if (W !== VIDEO.width || H !== VIDEO.height) console.warn(`WARNING: canvas is ${W}x${H}, video.json says ${VIDEO.width}x${VIDEO.height}`);
+  if (W !== 1920 || H !== 1080) console.warn(`WARNING: canvas is ${W}x${H}, not 1920x1080`);
+  // blank / solid-color canvas check: fail fast if the canvas is completely monochrome
+  const isMonochrome = await first.page.evaluate(() => {
+    const c = document.getElementById('stage').getContext('2d');
+    const { width, height } = c.canvas;
+    const img = c.getImageData(0, 0, width, height).data;
+    const r0 = img[0], g0 = img[1], b0 = img[2];
+    let diff = 0;
+    for (let i = 0; i < 200; i++) {
+      const idx = Math.floor(Math.random() * (img.length / 4)) * 4;
+      if (Math.abs(img[idx] - r0) > 8 || Math.abs(img[idx+1] - g0) > 8 || Math.abs(img[idx+2] - b0) > 8) {
+        diff++;
+      }
+    }
+    return diff < 5;
+  });
+  if (isMonochrome) {
+    throw new Error(`blank canvas failure: frame at t=${probeT}s is a single solid color; check stage/parts assembly before rendering`);
+  }
+
   const ow = Math.round(W * scale / 2) * 2, oh = Math.round(H * scale / 2) * 2;
 
   let audio = o['no-audio'] ? null : abs(o.audio ?? 'audio/final_mix.wav');
@@ -139,6 +159,21 @@ async function main() {
   enc.stdin.end();
   await encDone;
   await Promise.all([first, ...extra].map((s) => s.browser.close()));
+  
+  if (o.mobile && out.endsWith('.mp4') && !out.includes('-mobile.mp4') && scale === 1) {
+    const mobOut = out.replace(/.mp4$/, '-mobile.mp4');
+    log(`mobile: generating faststart 720p stream -> ${mobOut}`);
+    await new Promise((res, rej) => {
+      const p = spawn('ffmpeg', [
+        '-v', 'error', '-y', '-i', out,
+        '-vf', 'scale=1280:720', '-c:v', 'libx264', '-crf', '22', '-preset', 'fast',
+        '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', mobOut
+      ], { stdio: 'inherit' });
+      p.on('close', code => code === 0 ? res() : rej(new Error('ffmpeg mobile transcode failed: ' + code)));
+    });
+    log(`mobile ready: ${mobOut}`);
+  }
+
   log(`done: ${total} frames, ${((Date.now() - t0) / 1000).toFixed(1)}s total (${((Date.now() - tReady) / 1000).toFixed(1)}s capture+encode) -> ${out}`);
 }
 main().then(() => process.exit(0), (e) => { console.error(e.message); process.exit(1); });

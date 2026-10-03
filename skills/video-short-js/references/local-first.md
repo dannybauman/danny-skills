@@ -151,3 +151,18 @@ Decide nothing silently; show both views (`tools/ledger.py`):
 The "everything" view is the honest one. Build 3 was 3.9% with everything because the session that built
 and supervised it dwarfed the local work. Session records are de-duplicated by
 message id: a streamed message is logged several times.
+
+## Build 4: Directing over drawing, visual fail-fast gates, and mobile review
+
+Build 4 completed on Apple Silicon with 3 major hardening patterns:
+
+1. **Directing over drawing (the parts catalogue pattern):**
+   Small local text models fail at raw polygon coordinate geometry (10 of 19 vision check failures in build 2), but excel at structured JSON choreography. Treat base drawing libraries (islands, creatures, props, weather) as an immutable parts kit. Give the local model a concise parts catalogue and ask it to output shot-by-shot directing plans: camera pan/zoom targets, cue sync, which parts appear, and narration beats.
+
+2. **Fail-fast visual checks:**
+   Never allow `render.mjs` or a pipeline stage to declare success or render 1440 frames on a canvas that is blank or a single solid background color (e.g. from an uncalled sprite initialization). `render.mjs` samples 200 random pixels on the canvas at probe time and throws a fast-fail error if color diversity is below threshold.
+
+3. **Tailscale mobile streaming (`tools/serve.sh`):**
+   Reviewing renders on a phone via Tailscale requires two details on macOS:
+   - macOS sandboxing prevents `tailscale serve /path/to/dir` from serving directories directly. Instead, bind Python's `http.server` to `127.0.0.1:<port>` and configure `tailscale serve --bg --https <port> <port>`.
+   - Master 1080p CRF 15 renders can exceed 180 MB, which buffers slowly over cellular Tailnet connections. `render.mjs` automatically generates a lightweight 720p CRF 22 faststart copy (`<name>-mobile.mp4`) alongside the master for instant phone playback.
