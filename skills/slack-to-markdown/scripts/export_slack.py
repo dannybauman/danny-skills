@@ -143,7 +143,8 @@ def format_message_extras(msg, user_map):
                 parts.append(f"↪ [{title}]({link})")
             elif link:
                 parts.append(f"↪ {link}")
-            elif att_text:
+            # app posts (Lattice praise, bots) carry their whole body in the unfurl's text
+            if att_text:
                 parts.append("> " + format_slack_text(att_text, user_map).replace("\n", "\n> "))
     for f in msg.get("files") or []:
         name = f.get("name") or f.get("title") or "file"
